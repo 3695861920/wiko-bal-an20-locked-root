@@ -19,11 +19,10 @@
 
 ## 核心技术链路
 
-1. **救砖**：UFS boot1/boot2 前 `0x1000` 是 `UFS_BOOT` + `BRLYT` 头（PL 起点 `0x1000`），不可直接把 PL 写到 `0x0`。
-2. **PL 放行**：CERT2 的 `--legacy` 嵌套假结构（`0x03` BITSTRING 包原厂 CERT2，`bypass_mode=1`），在 `seccfg=4` locked 下也能让 PL 放行改过的 LK，且 LK 代码区 100% 原厂。
-3. **自签 AVB 根**：LK `0x1b59b0` 的 256B RSA 模数替换为自签公钥，与 CERT1/CERT2 证书区独立。
-4. **AVB chain 对齐**：保留原厂 `vbmeta.img` 全部 **13 条** chain descriptor，仅 7 个自签分区换自签公钥，其余保持原厂。
-5. **决定性发现**：Magisk 日志 `ramdisk=true`，本机 first-stage init 来自**独立 `ramdisk` 分区**（`boot` 的 `RAMDISK_SZ=0`）。必须用 Magisk 28.1 同时修补 `boot` 与 `ramdisk` 并自签 AVB；Magisk 31.1 在本机 4.14 非 GKI 内核上 `magiskd` 无法启动。
+1. **PL 放行**：CERT2 的 `--legacy` 嵌套假结构（`0x03` BITSTRING 包原厂 CERT2，`bypass_mode=1`），在 `seccfg=4` locked 下也能让 PL 放行改过的 LK，且 LK 代码区 100% 原厂。
+2. **自签 AVB 根**：LK `0x1b59b0` 的 256B RSA 模数替换为自签公钥，与 CERT1/CERT2 证书区独立。
+3. **AVB chain 对齐**：保留原厂 `vbmeta.img` 全部 **13 条** chain descriptor，仅 7 个自签分区换自签公钥，其余保持原厂。
+4. **决定性发现**：Magisk 日志 `ramdisk=true`，本机 first-stage init 来自**独立 `ramdisk` 分区**（`boot` 的 `RAMDISK_SZ=0`）。必须用 Magisk 28.1 同时修补 `boot` 与 `ramdisk` 并自签 AVB；Magisk 31.1 在本机 4.14 非 GKI 内核上 `magiskd` 无法启动。
 
 **完整技术文档**：[docs/LOCKED_ROOT_RESEARCH.md](docs/LOCKED_ROOT_RESEARCH.md)
 **复现脚本模板**：[tools/reproduce_patches.py](tools/reproduce_patches.py)
