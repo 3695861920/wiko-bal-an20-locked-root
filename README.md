@@ -6,6 +6,44 @@
 
 ---
 
+## AI 一键部署提示词
+
+把下面整段复制给 AI 助手（Claude / CodeBuddy / ChatGPT 等），即可按其指引在本机复现 locked 状态下的 root。
+
+````text
+请帮我按照 https://github.com/3695861920/wiko-bal-an20-locked-root 的文档，
+为 WIKO Hi畅享70 Pro 5G (BAL-AN20, MT6833, Android 14, kernel 4.14.186+, A-only)
+在【不解锁 bootloader、不擦 userdata/metadata、不改 tee1、不改 PL】的前提下完成 root。
+
+先读取仓库的 docs/LOCKED_ROOT_RESEARCH.md 与 tools/reproduce_patches.py，
+然后严格按以下要点执行（这些是实测得出的硬约束，不要自行改路线）：
+
+1. 工具：mtkclient（含 usblib.py Issue #407 补丁）、pwnage24mtk、
+   avbtool、openssl、python3、Magisk 28.1 APK（不要用 31.1，4.14 非 GKI 起不来 magiskd）。
+2. 自备一对 RSA-2048 密钥（our.key / our_avb.pub），不要使用仓库里的任何私钥（仓库不含私钥）。
+3. LK：从仓库 lk.img 拆出 lk.bin，只把 0x1B59B0 的 256 字节替换为你的公钥模数
+   （our_avb.pub[8:264]），LK 代码区保持原厂；然后用
+   `sign_mtk_cert.py -w --legacy` 做 CERT2 嵌套假结构（bypass_mode=1）。
+   不要用默认的数据插值模式，本机 secfg=4 下会拒。
+4. vbmeta：以原厂 vbmeta.img 为母版，保留全部 13 条 chain descriptor，
+   只把 boot/ramdisk/vbmeta_system/vendor/odm/cust/hw_product 这 7 条 chain 的公钥
+   换成你的公钥，其余 6 条保持原厂；用你的私钥重签 header+aux。
+   子 vbmeta 同理保留原厂 descriptor 后重签。
+5. Magisk：这台机型的 first-stage init 在独立 ramdisk 分区（Magisk 日志 ramdisk=true，
+   boot header 的 RAMDISK_SZ=0）。必须用 Magisk 28.1 同时修补仓库的 boot.img
+   和 ramdisk.img 两个文件，然后各自用 avbtool erase_footer + add_hash_footer
+   以你的密钥重签 AVB。
+6. DA 刷写顺序见文档 §6；先备份原分区，再刷入并 reset。
+7. 验收标准：sys.boot_completed=1、ro.boot.flash.locked=1、
+   ro.boot.verifiedbootstate=green、ro.boot.vbmeta.device_state=locked、
+   `adb shell su -c id` 返回 uid=0(root) context=u:r:magisk:s0、
+   magiskd 进程常驻。
+
+过程中每一步刷写后读回校验，失败就回退对应分区，不要擦 userdata/metadata。
+````
+
+---
+
 ## 最终验证状态
 
 | 项目 | 值 |
