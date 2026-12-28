@@ -192,7 +192,6 @@ reset
 
 | 现象 | 根因 |
 |------|------|
-| 卡 BROM，无 `0e8d:2000` | boot1/boot2 前 `0x1000` 的 `UFS_BOOT`/`BRLYT` 头被覆盖 |
 | 改 LK 后无震动回 BROM | `seccfg=4` 下 PL 严格验 CERT1；改用 `--legacy` 嵌套假结构放行 |
 | 数据插值 CERT2 仍被拒 | 该机适用 `bypass_mode=1`（legacy），不是 `bypass_mode=0` |
 | 进恢复页面 / 反复重启 | 自签 vbmeta 缺 6 条原厂 chain descriptor |
@@ -213,7 +212,7 @@ reset
 
 ---
 
-## 8. 本方案 vs 官方解锁
+## 9. 本方案 vs 官方解锁
 
 ### 关键区分：这不是「解锁 BL」
 
