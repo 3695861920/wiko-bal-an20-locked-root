@@ -232,6 +232,105 @@ reset
 
 ---
 
+## 8.1 「不解锁 BL 怎么 root」—— 实操步骤
+
+本节专门回答：**在 `fastboot flashing unlock` 不可用、且 `ro.boot.flash.locked=1` 的前提下，如何取得 root。**
+
+我们**没有**解锁 bootloader（`seccfg` 保持 `4`，`flash.locked=1`），而是用 CERT2 的 legacy 嵌套假结构让 PL 在 locked 状态下放行改过的 LK，从而把自签 AVB 根装进 LK，再刷入 Magisk 修补的双分区。
+
+### 步骤 1：从原厂 dump 生成「locked 下可被 PL 加载」的自签根 LK
+
+```bash
+# 1. 拆出 LK 子镜像
+python3 pwnage24mtk/parse-part-img.py lk.img --split -o /tmp/lk_split
+
+# 2. 在 lk.bin 的 0x1B59B0 处替换 256 字节 AVB trusted RSA 模数
+#    为你自己的 RSA-2048 公钥模数（our_avb.pub[8:264]）
+python3 - <<'PY'
+d = bytearray(open('/tmp/lk_split/lk.bin', 'rb').read())
+modulus = open('our_avb.pub', 'rb').read()[8:264]   # 256 bytes
+assert len(modulus) == 256
+d[0x1B59B0:0x1B5AB0] = modulus
+open('/tmp/lk_split/lk_patched.bin', 'wb').write(d)
+PY
+
+# 3. 用 --legacy 嵌套假结构重签 CERT2（关键！不能用默认的数据插值模式）
+python3 pwnage24mtk/sign_mtk_cert.py /tmp/lk_split/lk_patched.bin \
+    -w --legacy -o /tmp/lk_split/lk_legacy.bin
+python3 pwnage24mtk/verify_mtk_image.py /tmp/lk_split/lk_legacy.bin
+python3 pwnage24mtk/build-part-img.py replace lk.img --name lk \
+    --file /tmp/lk_split/lk_legacy.bin -o lk_clean_root_legacy_full.img
+```
+
+> 为什么这样能「不解锁」：PL 在 locked 状态严格验 CERT1/CERT2。`--legacy` 在 CERT2 前面套了一层 `0x03` BITSTRING，里面是**未修改的原厂 CERT2 DER**，PL step-in 后验签通过；我们改过的 AVB 根与镜像 hash 由后续 `0xA0` 块提供。因此 `seccfg=4` 也能加载改过的 LK，无需 `fastboot flashing unlock`。
+> 注意：本机对默认数据插值模式（bypass_mode=0）无效，必须用 `--legacy`（bypass_mode=1）。
+
+### 步骤 2：用你自己的密钥重签 vbmeta 链
+
+- 以原厂 `vbmeta.img` 为母版，保留全部 13 条 chain descriptor。
+- 只把 7 个你将重签的分区（boot、ramdisk、vbmeta_system/vendor/odm/cust/hw_product）的 chain 公钥换成你的公钥，其余 6 条保持原厂。
+- 用你的私钥重签 header+aux（`avbtool` 的 `RSAPublicKey.sign('SHA256_RSA2048', header+aux)`，hash@auth+0x0、sig@auth+0x20、root pubkey@aux+0x1fc0）。
+- 子 vbmeta 同理保留原厂 descriptor 后重签。
+- 校验：`avbtool verify_image --image vbmeta_selective_self.img --key your_pub.pem` 通过。
+
+### 步骤 3：用 Magisk 28.1 修补「两个」分区
+
+在手机上打开 Magisk 28.1 App：
+
+1. 把仓库里的 `boot.img` 和 `ramdisk.img` 推进 `/sdcard/Download/`。
+2. 对 **`boot.img`** 执行 Install → Select and Patch a File → 得到 `magisk_patched-28100_XXXX.img`（32MB）。
+3. 对 **`ramdisk.img`** 执行同样的操作 → 得到 `magisk_patched-28100_YYYY.img`（2MB）。
+4. 两个文件都拉回电脑，分别重签 AVB footer：
+
+```bash
+for pair in "boot_28.img 33554432 boot" "ramdisk_28.img 2097152 ramdisk"; do
+  set -- $pair
+  avbtool erase_footer --image $1
+  avbtool add_hash_footer --image $1 --partition_size $2 \
+      --partition_name $3 --key our.key --algorithm SHA256_RSA2048
+done
+```
+
+> **必须两个都补**：本机 `boot` 的 `RAMDISK_SZ=0`，first-stage init 来自独立 `ramdisk` 分区（Magisk 日志 `ramdisk=true`）。只补 `boot` 会得到「Magisk 已安装但无法获取 root」。必须用 Magisk **28.1**（31.1 在本机 4.14 内核上起不来 `magiskd`）。
+
+### 步骤 4：DA 模式一次性刷入
+
+```
+da seccfg unlock
+wo 0x24B80000 0x300000   lk_clean_root_legacy_full.img        --parttype user
+wo 0x24A80000 0x100000   vbmeta_selective_self.img            --parttype user
+wo 0x24880000 0x100000   recovery_vbmeta_full_self.img        --parttype user
+wo 0x24980000 0x100000   erecovery_vbmeta_full_self.img       --parttype user
+wo 0x46780000 0x100000   vbmeta_system_full_self.img          --parttype user
+wo 0x46880000 0x100000   vbmeta_vendor_full_self.img          --parttype user
+wo 0x46980000 0x100000   vbmeta_odm_full_self.img             --parttype user
+wo 0x46A80000 0x100000   vbmeta_cust_full_self.img            --parttype user
+wo 0x46B80000 0x100000   vbmeta_hw_product_full_self.img      --parttype user
+wo 0x3FD80000 0x2000000  boot_28.img                          --parttype user
+wo 0x46580000 0x200000   ramdisk_28.img                       --parttype user
+reset
+```
+
+重启后：
+
+```bash
+adb shell getprop ro.boot.flash.locked        # 1（仍然 locked）
+adb shell getprop ro.boot.verifiedbootstate  # green
+adb shell su -c id                           # uid=0(root) context=u:r:magisk:s0
+```
+
+### 关键区分：这不是「解锁 BL」
+
+| 项目 | 官方解锁 | 本方案 |
+|------|----------|--------|
+| `fastboot flashing unlock` | 需要 | 不需要 |
+| `ro.boot.flash.locked` | 0 | **1** |
+| `verifiedbootstate` | orange | **green** |
+| PL 放行手段 | seccfg=3 跳过校验 | CERT2 legacy 漏洞（seccfg=4 仍放行） |
+| 自签 AVB 根 | 非必需 | 必须（LK `0x1b59b0`） |
+
+---
+
 ## 免责声明
 
 本文仅用于设备研究、救砖恢复与兼容性适配。刷写引导链与 AVB 元数据存在变砖风险，操作前请完整备份原分区。请遵守当地法律法规，仅对自己拥有的设备进行操作。
