@@ -51,34 +51,15 @@ USB PID 速查：
 
 ---
 
-## 2. 第一阶段：救砖（UFS boot LUN 头）
+## 2. 前提：boot1/boot2 保持原厂即可
 
-### 2.1 故障现象
-设备卡在 `0e8d:0003`，`00:50` 后从不出现 `0e8d:2000`，即 BROM 找不到 Preloader。
+本文档的 root 流程**不需要修改或重刷 Preloader**。只要 UFS boot1/boot2 LUN 的前 `0x1000` 字节（`UFS_BOOT` + `BRLYT` 头，声明 PL 起点 `0x1000`）与原厂 PL 完好，设备即可正常进入 BROM/DA 并继续后续步骤。
 
-### 2.2 根因
-UFS boot1/boot2 LUN 的前 `0x1000` 字节是 **UFS_BOOT + BRLYT 头**，不是 Preloader 本体：
-
-- `0x0`：`UFS_BOOT`，`0x10 = 0x1000`
-- `0x200`：`BRLYT`，`0x20c = 0x1000`（PL 起点），`0x210 = 0x81000`（PL 终点）
-- `0x1000`：`MMM\x01` `FILE_INFO`，`size=0x63920`，与 `preloader_real.bin` 头部一致
-
-此前把 `preloader_real.bin` 直接写到 boot LUN 的 `0x0`，覆盖了头 → BROM 无法定位 PL。
-
-### 2.3 修复
-构造 `boot1_fixed.img`：
-
-```
-rb_boot2.bin[0:0x1000] + preloader_real.bin + 零填充至 0x81000
-```
-
-同时写回 boot1 与 boot2 LUN 的 `0x0`（长度 `0x81000`）。修复后一次开机成功，ADB 出现，`sys.boot_completed=1`。
-
-> **铁律：永远不要把 PL 直接写到 boot1/boot2 的 `0x0`，必须保留前 `0x1000` 头。**
+> 附录（事故记录）：研究初期曾误将 PL 直接写到 boot LUN 的 `0x0`，覆盖了 `UFS_BOOT`/`BRLYT` 头导致卡死 BROM；修复方法是 `rb_boot2[0:0x1000] + preloader_real.bin` 补齐回 `0x81000`。这属于操作失误的恢复，不是 root 流程的一部分，正常操作无需触碰 boot1/boot2。
 
 ---
 
-## 3. 第二阶段：PL 证书校验与 legacy 嵌套假结构
+## 3. 第一步：PL 证书校验与 legacy 嵌套假结构
 
 ### 3.1 校验层次
 
@@ -114,7 +95,7 @@ python3 verify_mtk_image.py lk_legacy.img   # CERT1/CERT2/header/data hash 全 O
 
 ---
 
-## 4. 第三阶段：AVB 自签信任根与 chain descriptor 对齐
+## 4. 第二步：AVB 自签信任根与 chain descriptor 对齐
 
 ### 4.1 LK 中的 AVB 信任根
 
@@ -146,7 +127,7 @@ vbmeta_odm,vbmeta_hw_product,vbmeta_cust,version,preload,preas,preavs
 
 ---
 
-## 5. 第四阶段：Magisk 不生效的根因 —— 独立 `ramdisk` 分区
+## 5. 第三步：Magisk 与独立 `ramdisk` 分区
 
 ### 5.1 症状
 刷入 Magisk 修补的 `boot` 后，`PID1=/system/bin/init second_stage`，`/data/adb` 为空，`su` 不存在，Magisk App 显示「无法获取」。
@@ -232,92 +213,7 @@ reset
 
 ---
 
-## 8.1 「不解锁 BL 怎么 root」—— 实操步骤
-
-本节专门回答：**在 `fastboot flashing unlock` 不可用、且 `ro.boot.flash.locked=1` 的前提下，如何取得 root。**
-
-我们**没有**解锁 bootloader（`seccfg` 保持 `4`，`flash.locked=1`），而是用 CERT2 的 legacy 嵌套假结构让 PL 在 locked 状态下放行改过的 LK，从而把自签 AVB 根装进 LK，再刷入 Magisk 修补的双分区。
-
-### 步骤 1：从原厂 dump 生成「locked 下可被 PL 加载」的自签根 LK
-
-```bash
-# 1. 拆出 LK 子镜像
-python3 pwnage24mtk/parse-part-img.py lk.img --split -o /tmp/lk_split
-
-# 2. 在 lk.bin 的 0x1B59B0 处替换 256 字节 AVB trusted RSA 模数
-#    为你自己的 RSA-2048 公钥模数（our_avb.pub[8:264]）
-python3 - <<'PY'
-d = bytearray(open('/tmp/lk_split/lk.bin', 'rb').read())
-modulus = open('our_avb.pub', 'rb').read()[8:264]   # 256 bytes
-assert len(modulus) == 256
-d[0x1B59B0:0x1B5AB0] = modulus
-open('/tmp/lk_split/lk_patched.bin', 'wb').write(d)
-PY
-
-# 3. 用 --legacy 嵌套假结构重签 CERT2（关键！不能用默认的数据插值模式）
-python3 pwnage24mtk/sign_mtk_cert.py /tmp/lk_split/lk_patched.bin \
-    -w --legacy -o /tmp/lk_split/lk_legacy.bin
-python3 pwnage24mtk/verify_mtk_image.py /tmp/lk_split/lk_legacy.bin
-python3 pwnage24mtk/build-part-img.py replace lk.img --name lk \
-    --file /tmp/lk_split/lk_legacy.bin -o lk_clean_root_legacy_full.img
-```
-
-> 为什么这样能「不解锁」：PL 在 locked 状态严格验 CERT1/CERT2。`--legacy` 在 CERT2 前面套了一层 `0x03` BITSTRING，里面是**未修改的原厂 CERT2 DER**，PL step-in 后验签通过；我们改过的 AVB 根与镜像 hash 由后续 `0xA0` 块提供。因此 `seccfg=4` 也能加载改过的 LK，无需 `fastboot flashing unlock`。
-> 注意：本机对默认数据插值模式（bypass_mode=0）无效，必须用 `--legacy`（bypass_mode=1）。
-
-### 步骤 2：用你自己的密钥重签 vbmeta 链
-
-- 以原厂 `vbmeta.img` 为母版，保留全部 13 条 chain descriptor。
-- 只把 7 个你将重签的分区（boot、ramdisk、vbmeta_system/vendor/odm/cust/hw_product）的 chain 公钥换成你的公钥，其余 6 条保持原厂。
-- 用你的私钥重签 header+aux（`avbtool` 的 `RSAPublicKey.sign('SHA256_RSA2048', header+aux)`，hash@auth+0x0、sig@auth+0x20、root pubkey@aux+0x1fc0）。
-- 子 vbmeta 同理保留原厂 descriptor 后重签。
-- 校验：`avbtool verify_image --image vbmeta_selective_self.img --key your_pub.pem` 通过。
-
-### 步骤 3：用 Magisk 28.1 修补「两个」分区
-
-在手机上打开 Magisk 28.1 App：
-
-1. 把仓库里的 `boot.img` 和 `ramdisk.img` 推进 `/sdcard/Download/`。
-2. 对 **`boot.img`** 执行 Install → Select and Patch a File → 得到 `magisk_patched-28100_XXXX.img`（32MB）。
-3. 对 **`ramdisk.img`** 执行同样的操作 → 得到 `magisk_patched-28100_YYYY.img`（2MB）。
-4. 两个文件都拉回电脑，分别重签 AVB footer：
-
-```bash
-for pair in "boot_28.img 33554432 boot" "ramdisk_28.img 2097152 ramdisk"; do
-  set -- $pair
-  avbtool erase_footer --image $1
-  avbtool add_hash_footer --image $1 --partition_size $2 \
-      --partition_name $3 --key our.key --algorithm SHA256_RSA2048
-done
-```
-
-> **必须两个都补**：本机 `boot` 的 `RAMDISK_SZ=0`，first-stage init 来自独立 `ramdisk` 分区（Magisk 日志 `ramdisk=true`）。只补 `boot` 会得到「Magisk 已安装但无法获取 root」。必须用 Magisk **28.1**（31.1 在本机 4.14 内核上起不来 `magiskd`）。
-
-### 步骤 4：DA 模式一次性刷入
-
-```
-da seccfg unlock
-wo 0x24B80000 0x300000   lk_clean_root_legacy_full.img        --parttype user
-wo 0x24A80000 0x100000   vbmeta_selective_self.img            --parttype user
-wo 0x24880000 0x100000   recovery_vbmeta_full_self.img        --parttype user
-wo 0x24980000 0x100000   erecovery_vbmeta_full_self.img       --parttype user
-wo 0x46780000 0x100000   vbmeta_system_full_self.img          --parttype user
-wo 0x46880000 0x100000   vbmeta_vendor_full_self.img          --parttype user
-wo 0x46980000 0x100000   vbmeta_odm_full_self.img             --parttype user
-wo 0x46A80000 0x100000   vbmeta_cust_full_self.img            --parttype user
-wo 0x46B80000 0x100000   vbmeta_hw_product_full_self.img      --parttype user
-wo 0x3FD80000 0x2000000  boot_28.img                          --parttype user
-wo 0x46580000 0x200000   ramdisk_28.img                       --parttype user
-reset
-```
-
-重启后：
-
-```bash
-adb shell getprop ro.boot.flash.locked        # 1（仍然 locked）
-adb shell getprop ro.boot.verifiedbootstate  # green
-adb shell su -c id                           # uid=0(root) context=u:r:magisk:s0
-```
+## 8. 本方案 vs 官方解锁
 
 ### 关键区分：这不是「解锁 BL」
 
