@@ -97,7 +97,7 @@ def main():
   avbtool add_hash_footer --image ramdisk_28.img --partition_size 2097152 \\
       --partition_name ramdisk --key {args.key} --algorithm SHA256_RSA2048
 
-# 5. Re-sign vbmeta keeping ALL stock chain descriptors (see docs/RESCUE_AND_ROOT.md)
+# 5. Re-sign vbmeta keeping ALL stock chain descriptors (see docs/LOCKED_ROOT_RESEARCH.md)
 #    Only the 7 self-signed chains in {sorted(SELF_CHAINS)} get our public key.
 """)
 

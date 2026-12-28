@@ -110,7 +110,7 @@ dd if=boot.img bs=1 skip=$((0x800)) count=$((0xF3213A)) 2>/dev/null | gzip -dc >
 - 保留全部 13 条原厂 chain descriptor 的 `vbmeta` 选择性重签
 - 决定性发现：本机 first-stage init 位于**独立 `ramdisk` 分区**（`ramdisk=true`），必须用 Magisk 28.1 同时修补 `boot` 与 `ramdisk`
 
-完整技术文档：[docs/RESCUE_AND_ROOT.md](docs/RESCUE_AND_ROOT.md)
+完整技术文档：[docs/LOCKED_ROOT_RESEARCH.md](docs/LOCKED_ROOT_RESEARCH.md)
 复现脚本模板：[tools/reproduce_patches.py](tools/reproduce_patches.py)
 
 > 最终验证状态：`sys.boot_completed=1`、`flash.locked=1`、`verifiedbootstate=green`、`su -c id` → `uid=0(root) context=u:r:magisk:s0`。未擦除 userdata/metadata，tee1 保持原厂。
