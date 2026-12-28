@@ -97,3 +97,20 @@
 
 ```bash
 dd if=boot.img bs=1 skip=$((0x800)) count=$((0xF3213A)) 2>/dev/null | gzip -dc > Image
+
+---
+
+## 救砖与 Locked 状态下 Root 全过程
+
+本仓库记录了从 UFS boot LUN 头损坏（卡死 BROM）到在 `flash.locked=1` 状态下取得 Magisk 28.1 root 的完整研究过程，包含：
+
+- UFS boot1/boot2 的 `UFS_BOOT` + `BRLYT` 头修复
+- MTK PL 的 CERT2 ASN.1 legacy 嵌套假结构（`--legacy` / `bypass_mode=1`）实测
+- LK 内 AVB 信任根（`0x1b59b0` 256B RSA 模数）自签替换
+- 保留全部 13 条原厂 chain descriptor 的 `vbmeta` 选择性重签
+- 决定性发现：本机 first-stage init 位于**独立 `ramdisk` 分区**（`ramdisk=true`），必须用 Magisk 28.1 同时修补 `boot` 与 `ramdisk`
+
+完整技术文档：[docs/RESCUE_AND_ROOT.md](docs/RESCUE_AND_ROOT.md)
+复现脚本模板：[tools/reproduce_patches.py](tools/reproduce_patches.py)
+
+> 最终验证状态：`sys.boot_completed=1`、`flash.locked=1`、`verifiedbootstate=green`、`su -c id` → `uid=0(root) context=u:r:magisk:s0`。未擦除 userdata/metadata，tee1 保持原厂。
