@@ -1,3 +1,4 @@
+非常建议优先选择Linux环境，Windows容易掉USB驱动，至少也要WSL环境
 # WIKO BAL-AN20 (MT6833) 救砖与 Locked Bootloader 下 Root 研究
 
 > **成果**：从 UFS boot LUN 头损坏（卡死 BROM）救回设备，并在 `ro.boot.flash.locked=1` / `verifiedbootstate=green` 的 **完全 locked 状态**下取得 Magisk 28.1 root，全程未擦 `userdata` / `metadata`，`tee1` 保持原厂。
