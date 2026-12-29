@@ -65,6 +65,8 @@
 
 **完整技术文档**：[docs/LOCKED_ROOT_RESEARCH.md](docs/LOCKED_ROOT_RESEARCH.md)
 **复现脚本模板**：[tools/reproduce_patches.py](tools/reproduce_patches.py)
+**开箱即用镜像（公开演示密钥签名）**：[prebuilt/](prebuilt/README.md)
+**演示密钥对**：[keys/](keys/demo_avb.pub)（仅用于研究复现，非真机在用密钥）
 
 ---
 
