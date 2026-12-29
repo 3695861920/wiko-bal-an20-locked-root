@@ -197,6 +197,7 @@ reset
 | 进恢复页面 / 反复重启 | 自签 vbmeta 缺 6 条原厂 chain descriptor |
 | Magisk 显示「无法获取」 | 补了 `boot` 而非独立 `ramdisk` 分区；`ramdisk=true` |
 | Magisk 31.1 无 magiskd | 4.14 非 GKI 内核兼容性差，换 28.1 |
+| Magisk App 修补后不开机（2000↔0003） | 修补改变了 boot/ramdisk 内容，AVB footer 签名必须重新用 our.key 计算（erase_footer + add_hash_footer），否则 LK 校验失败 |
 | 刷原厂 boot 后不开机 | LK 的 AVB 根已是自签，任何未自签分区都会被拒；所有改动分区必须重签 |
 
 ---
